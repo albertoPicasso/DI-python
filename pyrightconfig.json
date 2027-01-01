@@ -1,0 +1,4 @@
+{
+  "include": ["di"],
+  "pythonVersion": "3.12"
+}

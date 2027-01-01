@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from enum import Enum, auto
 from typing import Any, Self
 
@@ -15,7 +15,7 @@ class For[T]:
     def __init__(self, service: type[T]) -> None:
         self.service = service
         self.implementation: type[T] = service
-        self.factory: Callable[..., T] | None = None
+        self.factory: Callable[..., T | Awaitable[T]] | None = None
         self.provided: T | None = None
         self.has_instance = False
         self.arguments: dict[str, Any] = {}
@@ -27,7 +27,7 @@ class For[T]:
         self.implementation = implementation
         return self
 
-    def using_factory(self, factory: Callable[..., T]) -> Self:
+    def using_factory(self, factory: Callable[..., T | Awaitable[T]]) -> Self:
         self.factory = factory
         return self
 

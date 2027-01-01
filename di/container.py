@@ -67,7 +67,7 @@ class Container:
         """
         return _Override(self, registrations)
 
-    def _start_override(self, registrations: tuple[For[Any], ...]) -> None:
+    def _start_override(self, registrations: tuple[For[Any] | Classes, ...]) -> None:
         self._root.ensure_open()
         replacements = self._prepare(registrations, {})
         updated = dict(self._registrations)
@@ -624,7 +624,9 @@ class Container:
 
 
 class _Override:
-    def __init__(self, container: Container, registrations: tuple[For[Any], ...]) -> None:
+    def __init__(
+        self, container: Container, registrations: tuple[For[Any] | Classes, ...]
+    ) -> None:
         self._container = container
         self._registrations = registrations
 

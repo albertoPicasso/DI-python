@@ -86,7 +86,7 @@ def check_implementation(service: type, implementation: type) -> None:
     if _is_protocol(implementation):
         raise RegistrationError(f"{name} is a Protocol and cannot be instantiated")
     if inspect.isabstract(implementation):
-        missing = ", ".join(sorted(implementation.__abstractmethods__))
+        missing = ", ".join(sorted(getattr(implementation, "__abstractmethods__", ())))
         raise RegistrationError(f"{name} is abstract, missing: {missing}")
     # For Repo[int] only Repo can be checked: type arguments do not exist at runtime.
     contract = get_origin(service) or service

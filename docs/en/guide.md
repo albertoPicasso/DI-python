@@ -17,6 +17,7 @@
 - [Closing resources](#closing-resources)
 - [Async](#async)
 - [Testing](#testing)
+- [Type checkers](#type-checkers)
 - [Good practices](#good-practices)
 - [Limitations](#limitations)
 
@@ -465,6 +466,28 @@ print(container.resolve(Report).clock.now())      # real time
 - It is not safe while other threads or tasks use the container.
 
 Classes can also be tested without a container at all: call the constructor with fakes.
+
+## Type checkers
+
+The package is typed: `resolve(Repository)` is seen as a `Repository`, and `For(Repository).implemented_by(EmailSender)` is reported before running.
+
+| Checker | Setup |
+|---|---|
+| `pyright` (and Pylance in VS Code) | Nothing |
+| `mypy` | Turn off `type-abstract` |
+
+`mypy` rejects passing an `ABC` or a `Protocol` where it expects `type[T]`, which is correct code here (`error: Only concrete class can be given...`). Turn that check off in your `pyproject.toml`:
+
+```toml
+[tool.mypy]
+disable_error_code = ["type-abstract"]
+```
+
+To check the container itself, from the project folder:
+
+```bash
+uvx pyright
+```
 
 ## Good practices
 

@@ -17,6 +17,7 @@
 - [Cierre de recursos](#cierre-de-recursos)
 - [Async](#async)
 - [Tests](#tests)
+- [Verificadores de tipos](#verificadores-de-tipos)
 - [Buenas prácticas](#buenas-prácticas)
 - [Limitaciones](#limitaciones)
 
@@ -465,6 +466,28 @@ print(container.resolve(Report).clock.now())      # real time
 - No es seguro mientras otros hilos o tareas usan el contenedor.
 
 Las clases también se pueden probar sin contenedor: llama al constructor con objetos falsos.
+
+## Verificadores de tipos
+
+El paquete está tipado: `resolve(Repository)` se ve como un `Repository`, y `For(Repository).implemented_by(EmailSender)` se señala antes de ejecutar.
+
+| Verificador | Configuración |
+|---|---|
+| `pyright` (y Pylance en VS Code) | Ninguna |
+| `mypy` | Desactivar `type-abstract` |
+
+`mypy` rechaza pasar un `ABC` o un `Protocol` donde espera `type[T]`, que aquí es código correcto (`error: Only concrete class can be given...`). Desactiva esa comprobación en tu `pyproject.toml`:
+
+```toml
+[tool.mypy]
+disable_error_code = ["type-abstract"]
+```
+
+Para comprobar el propio contenedor, desde la carpeta del proyecto:
+
+```bash
+uvx pyright
+```
 
 ## Buenas prácticas
 

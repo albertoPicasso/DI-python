@@ -344,6 +344,17 @@ asyncio.run(main())
 
 `container.validate()` revisa todos los registros sin crear ningún objeto. Conviene llamarlo al arrancar.
 
+## Verificadores de tipos
+
+Con `pyright` (o Pylance) no hay que configurar nada. `mypy` rechaza pasar un `ABC` o un `Protocol` como `type[T]`; desactívalo en tu `pyproject.toml`:
+
+```toml
+[tool.mypy]
+disable_error_code = ["type-abstract"]
+```
+
+Para comprobar el contenedor: `uvx pyright`.
+
 ## Dónde llamar a `resolve`
 
 Solo en el punto de entrada, sobre la raíz del grafo (el objeto principal de la aplicación, o el controller de cada petición web). No pases el contenedor a tus clases para que resuelvan dentro: sus dependencias dejarían de verse en el constructor.

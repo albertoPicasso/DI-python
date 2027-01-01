@@ -172,7 +172,7 @@ def _close(instance: Any) -> None:
 
 
 async def _aclose(instance: Any) -> None:
-    close = getattr(instance, "close", None)
+    close: Any = getattr(instance, "close", None)
     if not inspect.iscoroutinefunction(close):
         # aclose() wins over a plain close(), which some clients keep only for sync use.
         close = getattr(instance, "aclose", None) or close
