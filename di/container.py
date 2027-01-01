@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+from collections.abc import Callable
 from copy import copy
 from types import NoneType, UnionType
 from typing import Annotated, Any, NamedTuple, Self, Union, get_args, get_origin
@@ -19,6 +20,7 @@ class _Argument(NamedTuple):
     dependencies: tuple[For[Any], ...] = ()  # empty when `value` is passed as is
     collection: bool = False
     value: Any = None
+    deferred: bool = False  # the constructor gets a function that resolves it
 
 
 class Container:
@@ -146,6 +148,14 @@ class Container:
         every = [r for found in self._registrations.values() for r in found]
         for registration in every:
             visit(registration, ())
+        if not errors:
+            # Only on a sound graph: a function cannot build what needs await.
+            for registration in every:
+                try:
+                    self._needs_await(registration)
+                except ResolutionError as error:
+                    if str(error) not in errors:
+                        errors.append(str(error))
         for registration in every:
             if registration.lifestyle is Lifestyle.SINGLETON:
                 if path := self._find_scoped(registration, set()):
@@ -239,7 +249,14 @@ class Container:
         needed = factory is not None and is_async_callable(factory)
         for argument in self._arguments(registration, chain):
             for dependency in argument.dependencies:
-                needed = self._needs_await(dependency, (*chain, registration)) or needed
+                awaits = self._needs_await(dependency, (*chain, registration))
+                if not argument.deferred:
+                    needed = awaits or needed
+                elif awaits:
+                    raise ResolutionError(
+                        f"{_label(dependency)} needs await, a Callable cannot build it\n"
+                        f"  {self._path((*chain, registration, dependency))}"
+                    )
         self._analysis[registration] = needed
         return needed
 
@@ -247,7 +264,7 @@ class Container:
     def _async_path(self, registration: For[Any]) -> _Chain:
         for argument in self._arguments(registration, ()):
             for dependency in argument.dependencies:
-                if self._needs_await(dependency):
+                if not argument.deferred and self._needs_await(dependency):
                     return (registration, *self._async_path(dependency))
         return (registration,)
 
@@ -350,7 +367,9 @@ class Container:
         path = (*chain, registration)
         arguments = self._arguments(registration, chain)
         resolved = [
-            [self._resolve(d, path, scope, owner) for d in argument.dependencies]
+            [self._provider(argument.dependencies[0], path, scope)]
+            if argument.deferred
+            else [self._resolve(d, path, scope, owner) for d in argument.dependencies]
             for argument in arguments
         ]
         instance = self._call(registration, arguments, resolved)
@@ -368,7 +387,9 @@ class Container:
         arguments = self._arguments(registration, chain)
         # One after another, so that the closing order is predictable.
         resolved = [
-            [await self._resolve_async(d, path, scope, owner) for d in argument.dependencies]
+            [self._provider(argument.dependencies[0], path, scope)]
+            if argument.deferred
+            else [await self._resolve_async(d, path, scope, owner) for d in argument.dependencies]
             for argument in arguments
         ]
         instance = self._call(registration, arguments, resolved)
@@ -376,6 +397,31 @@ class Container:
             instance = await instance
         self._check_result(registration, instance, path)
         return instance
+
+    # Calling it is like calling resolve where the consumer was built: same scope, or the container.
+    def _provider(
+        self, registration: For[Any], path: _Chain, scope: Lifetime | None
+    ) -> Callable[[], Any]:
+        if scope is None and any(link.lifestyle is Lifestyle.SINGLETON for link in path):
+            # Fail now rather than on the first call.
+            if registration.lifestyle is Lifestyle.SCOPED:
+                raise self._captive_error((*path, registration))
+            if registration.lifestyle is Lifestyle.TRANSIENT:
+                if found := self._find_scoped(registration, set()):
+                    raise self._captive_error((*path, *found))
+        root = self._root
+
+        def provide() -> Any:
+            if self._root is not root:
+                raise ResolutionError(
+                    f"The function for {_label(registration)} was created outside the current override"
+                )
+            root.ensure_open()
+            if scope is not None:
+                scope.ensure_open()
+            return self._resolve(registration, (), scope, None)
+
+        return provide
 
     def _call(
         self,
@@ -386,7 +432,7 @@ class Container:
         args: list[Any] = []
         kwargs: dict[str, Any] = {}
         pending = dict(registration.arguments)
-        for (parameter, dependencies, collection, value), found in zip(arguments, resolved):
+        for (parameter, dependencies, collection, value, _), found in zip(arguments, resolved):
             pending.pop(parameter.name, None)
             if dependencies:
                 value = found if collection else found[0]
@@ -447,6 +493,9 @@ class Container:
 
         if dependency in self._registrations:
             return _Argument(parameter, (self._registrations[dependency][0],))
+        if get_origin(dependency) is Callable:
+            if (target := _provided_by(dependency)) in self._registrations:
+                return _Argument(parameter, (self._registrations[target][0],), deferred=True)
         if get_origin(dependency) is list and get_args(dependency):
             if found := self._registrations.get(get_args(dependency)[0]):
                 return _Argument(parameter, tuple(found), collection=True)
@@ -526,6 +575,14 @@ class _Override:
 
 def _label(registration: For[Any]) -> str:
     return _name(registration.factory or registration.implementation)
+
+
+# X for Callable[[], X], None for any other signature.
+def _provided_by(annotation: Any) -> Any:
+    match get_args(annotation):
+        case ([], result):
+            return result
+    return None
 
 
 def _without_metadata(annotation: Any) -> Any:
