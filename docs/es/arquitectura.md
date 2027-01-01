@@ -35,6 +35,7 @@ flowchart LR
 | `_registrations` | `{servicio: [registros]}`; el primero es el que se usa por defecto |
 | `_root` | el `Lifetime` de los singletons |
 | `_analysis` | caché: ¿construir este registro necesita `await`? |
+| `_plans` | caché: qué recibe cada constructor, para leer las firmas una sola vez |
 | `_overridden` | pila con lo que apartó cada override activo |
 | `_loop` | *event loop* al que pertenecen los grafos async |
 
@@ -45,7 +46,7 @@ La clave de un registro es el objeto tipo exacto, así que `Repo`, `Repo[int]` y
 1. Los escaneos de `Classes` se expanden en objetos `For`, saltando lo ya registrado.
 2. Cada `For` se copia y se comprueba.
 3. Se construye un diccionario nuevo y se sustituye de golpe, así que un fallo deja el contenedor intacto.
-4. Se vacía la caché del análisis.
+4. Se sustituyen las dos cachés.
 5. Las instancias registradas como propias se anotan para cerrarlas.
 
 ## Resolución
@@ -89,7 +90,7 @@ El análisis también recorre estas aristas (los ciclos y los registros que falt
 
 ## Concurrencia
 
-- Cada `Lifetime` tiene un candado de hilos reentrante, tomado mientras se construye un singleton o un scoped.
+- Cada `Lifetime` tiene un candado de hilos reentrante, tomado mientras se construye un singleton o un scoped. Lo ya construido se lee sin él, así que solo se publica cuando está anotado del todo.
 - El camino async usa un `asyncio.Lock` por registro y ciclo de vida, así que los servicios sin relación se construyen a la vez.
 - Lo que no necesita `await` va por el camino síncrono, también dentro de `resolve_async`.
 - `register` y `override` están pensados para el arranque y los tests, no para uso concurrente.
@@ -97,6 +98,8 @@ El análisis también recorre estas aristas (los ciclos y los registros que falt
 ## Cierre
 
 `Lifetime` recuerda los objetos que se pueden cerrar por identidad, así que un objeto entregado dos veces se cierra una. Al cerrar toma la lista, se marca como cerrado y la recorre al revés. Un objeto construido mientras se cerraba su ciclo de vida se cierra de inmediato y el `resolve` falla.
+
+Mientras se construye algo, lo que va creando se guarda en un `Pending`. Si termina bien, su ciclo de vida lo adopta; si falla, se cierra en orden inverso, saltando lo que solo era prestado.
 
 Un objeto que ya pertenece a un ciclo de vida más largo no se vuelve a tomar. Así una fábrica puede entregar un recurso compartido sin que un scope lo cierre.
 

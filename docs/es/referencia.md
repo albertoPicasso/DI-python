@@ -45,7 +45,7 @@ Notas:
 |---|---|
 | `depends_on(**values)` | Valores fijos para parámetros. Las llamadas se acumulan. |
 | `named(name)` | Nombre para resolverlo. Único dentro de un servicio. |
-| `externally_owned()` | El contenedor nunca lo cierra. |
+| `externally_owned()` | El contenedor nunca lo cierra. **Obligatorio** en una fábrica que devuelva un objeto ajeno ([por qué](guia.md#fábricas-que-devuelven-algo-que-no-es-suyo)). |
 | `singleton()` | Una instancia por contenedor (por defecto). |
 | `scoped()` | Una instancia por scope. |
 | `transient()` | Una instancia nueva cada vez. |
@@ -161,6 +161,8 @@ except ResolutionError as error:
 ```
 
 ### Cierre
+
+Cuando una construcción falla, lo que se había creado para ella se cierra en el momento, salvo los singletons, los scoped y lo marcado `externally_owned`. Se propaga la excepción original; si además falla un cierre, se le añade como nota.
 
 | Excepción | Cuándo |
 |---|---|

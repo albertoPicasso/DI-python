@@ -6,6 +6,49 @@ from typing import Any
 from .errors import ResolutionError
 
 
+class Pending:
+    """What a build in progress has created, to be closed if it fails."""
+
+    def __init__(self) -> None:
+        self.closeables: dict[int, Any] = {}
+
+    def owns(self, instance: Any) -> bool:
+        return id(instance) in self.closeables
+
+    def track(self, instance: Any) -> None:
+        if _is_closeable(instance):
+            self.closeables[id(instance)] = instance
+
+    async def track_async(self, instance: Any) -> None:
+        self.track(instance)
+
+    # `keep` are the lifetimes whose instances the failed build only borrowed.
+    def discard(
+        self, error: BaseException, keep: tuple["Lifetime", ...], heir: "Lifetime | None"
+    ) -> None:
+        for instance in reversed(self.closeables.values()):
+            if any(lifetime.owns(instance) for lifetime in keep):
+                continue
+            try:
+                # Without await it cannot be closed here: leave it for aclose().
+                if not _needs_await(instance):
+                    instance.close()
+                elif heir is not None:
+                    heir.track(instance)
+            # The build error must be the one that propagates.
+            except Exception as failure:
+                error.add_note(f"Closing {type(instance).__name__} also failed: {failure!r}")
+
+    async def discard_async(self, error: BaseException, keep: tuple["Lifetime", ...]) -> None:
+        for instance in reversed(self.closeables.values()):
+            if any(lifetime.owns(instance) for lifetime in keep):
+                continue
+            try:
+                await _aclose(instance)
+            except (Exception, asyncio.CancelledError) as failure:
+                error.add_note(f"Closing {type(instance).__name__} also failed: {failure!r}")
+
+
 class Lifetime:
     """The instances cached by a container or a scope, and what it has to close."""
 
@@ -42,9 +85,23 @@ class Lifetime:
         await _aclose(instance)
         self.ensure_open()
 
+    def adopt(self, pending: Pending) -> None:
+        for instance in pending.closeables.values():
+            if not self._keep(instance):
+                _close(instance)
+        if pending.closeables:
+            self.ensure_open()
+
+    async def adopt_async(self, pending: Pending) -> None:
+        for instance in pending.closeables.values():
+            if not self._keep(instance):
+                await _aclose(instance)
+        if pending.closeables:
+            self.ensure_open()
+
     # False when the instance has to be closed right away.
     def _keep(self, instance: Any) -> bool:
-        if not any(callable(getattr(instance, name, None)) for name in ("close", "aclose")):
+        if not _is_closeable(instance):
             return True
         with self.lock:
             if self.closed:
@@ -97,6 +154,10 @@ class Lifetime:
     def _raise(self, errors: list[Exception]) -> None:
         if errors:
             raise ExceptionGroup(f"Errors while closing the {self.name}", errors)
+
+
+def _is_closeable(instance: Any) -> bool:
+    return any(callable(getattr(instance, name, None)) for name in ("close", "aclose"))
 
 
 def _needs_await(instance: Any) -> bool:

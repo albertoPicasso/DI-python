@@ -334,7 +334,61 @@ container.close()
 print("stdout is still open")
 ```
 
+If building an object **fails**, whatever had been created for it is closed at once, so retrying does not pile up connections. Singletons and scoped instances stay, as others may use them. Factories that hand out objects of others need [one precaution](#factories-that-return-something-that-is-not-theirs). The exception: something that only closes with `await`, created by a sync `resolve`, stays until `aclose()`.
+
 Both the container and the scope are context managers. If a `close()` fails, the rest still run and an `ExceptionGroup` is raised at the end. The container does not commit or roll back transactions.
+
+### Factories that return something that is not theirs
+
+> **Rule:** if a factory returns an object that someone else created and will close, register it with `.externally_owned()`.
+
+The container assumes that what a factory returns is new, and that it has to close it. With a `transient` factory that handed out a shared object, a failure while building whatever asked for it **closes the shared object at once**, and everyone else using it breaks.
+
+```python
+class Client:
+    def close(self) -> None:
+        print("shared client closed")
+
+
+shared = Client()  # created and closed by someone else
+
+
+def borrow() -> Client:
+    return shared
+
+
+class Broken:
+    def __init__(self) -> None:
+        raise OSError("service down")
+
+
+class Job:
+    def __init__(self, client: Client, broken: Broken) -> None:
+        pass
+
+
+container = Container()
+container.register(
+    For(Client).using_factory(borrow).transient().externally_owned(),
+    For(Broken),
+    For(Job),
+)
+try:
+    container.resolve(Job)
+except OSError as error:
+    print(error)  # service down, and the shared client is still open
+```
+
+Without `.externally_owned()` the same code prints `shared client closed` before `service down`.
+
+| What the factory returns | Needs `.externally_owned()`? |
+|---|---|
+| A new object | No. The container should close it |
+| A module-level or third-party object (a shared client, a pool) | **Yes** |
+| A singleton of this container, or a scoped instance of the current scope | No. The container knows it is borrowed |
+| An object owned by another container | **Yes** |
+
+The same applies to `async` factories. A `singleton` or `scoped` factory is not affected by a later failure, but it still closes what it returned when the container or the scope closes, so the rule holds for them too.
 
 ## Async
 

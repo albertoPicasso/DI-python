@@ -45,7 +45,7 @@ Notes:
 |---|---|
 | `depends_on(**values)` | Fixed values for parameters. Calls accumulate. |
 | `named(name)` | Name to resolve it by. Unique within a service. |
-| `externally_owned()` | The container never closes it. |
+| `externally_owned()` | The container never closes it. **Required** for a factory that returns an object of someone else ([why](guide.md#factories-that-return-something-that-is-not-theirs)). |
 | `singleton()` | One instance per container (default). |
 | `scoped()` | One instance per scope. |
 | `transient()` | A new instance every time. |
@@ -161,6 +161,8 @@ except ResolutionError as error:
 ```
 
 ### Closing
+
+When a construction fails, what had been created for it is closed at once, except singletons, scoped instances and what is `externally_owned`. The original exception propagates; if closing also fails, that is added to it as a note.
 
 | Exception | When |
 |---|---|

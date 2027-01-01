@@ -35,6 +35,7 @@ flowchart LR
 | `_registrations` | `{service: [registrations]}`; the first is the default |
 | `_root` | the `Lifetime` of singletons |
 | `_analysis` | cache: does building this registration need `await`? |
+| `_plans` | cache: what each constructor receives, so signatures are read once |
 | `_overridden` | stack of what each active override set aside |
 | `_loop` | event loop the async graphs belong to |
 
@@ -45,7 +46,7 @@ The key of a registration is the exact type object, so `Repo`, `Repo[int]` and `
 1. `Classes` scans are expanded into `For` objects, skipping what is already registered.
 2. Each `For` is copied and checked.
 3. A new dictionary is built and swapped in, so a failure leaves the container untouched.
-4. The analysis cache is cleared.
+4. Both caches are replaced.
 5. Instances registered as owned are tracked for closing.
 
 ## Resolving
@@ -89,7 +90,7 @@ The analysis follows these edges too (cycles and missing registrations are still
 
 ## Concurrency
 
-- Each `Lifetime` has one reentrant thread lock, held while a singleton or scoped instance is built.
+- Each `Lifetime` has one reentrant thread lock, held while a singleton or scoped instance is built. Instances already built are read without it, so they are published only once fully tracked.
 - The async path uses one `asyncio.Lock` per registration and lifetime, so unrelated services are built concurrently.
 - Whatever does not need `await` goes through the sync path, also inside `resolve_async`.
 - `register` and `override` are meant for startup and tests, not for concurrent use.
@@ -97,6 +98,8 @@ The analysis follows these edges too (cycles and missing registrations are still
 ## Closing
 
 `Lifetime` remembers closeable objects by identity, so an object provided twice is closed once. Closing takes the list, marks the lifetime closed and walks it in reverse. An object built while its lifetime was being closed is closed immediately and the resolve fails.
+
+While something is being built, what it creates is held in a `Pending`. On success its lifetime adopts it; on failure it is closed in reverse order, skipping what was only borrowed.
 
 An object already owned by a longer-lived lifetime is not taken again. This lets a factory hand out a shared resource without a scope closing it.
 
