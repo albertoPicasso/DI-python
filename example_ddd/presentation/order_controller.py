@@ -16,6 +16,6 @@ class OrderController:
         try:
             order_id = self._place_order.execute(command)
         except DomainError as error:
-            print(f"  Rechazado: {error}")
+            print(f"  Rejected: {error}")
         else:
-            print(f"  Creado el pedido {order_id}")
+            print(f"  Created order {order_id}")

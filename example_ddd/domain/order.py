@@ -9,13 +9,13 @@ class DomainError(Exception):
 
 @dataclass(frozen=True)
 class Money:
-    """Value object: inmutable y comparado por valor."""
+    """Value object: immutable and compared by value."""
 
     amount: Decimal
 
     def __post_init__(self) -> None:
         if self.amount < 0:
-            raise DomainError("El importe no puede ser negativo")
+            raise DomainError("The amount cannot be negative")
 
     def __add__(self, other: "Money") -> "Money":
         return Money(self.amount + other.amount)
@@ -32,7 +32,7 @@ class OrderLine:
 
     def __post_init__(self) -> None:
         if self.quantity <= 0:
-            raise DomainError("La cantidad debe ser mayor que cero")
+            raise DomainError("The quantity must be greater than zero")
 
     @property
     def subtotal(self) -> Money:
@@ -40,7 +40,7 @@ class OrderLine:
 
 
 class Order:
-    """Aggregate root: las líneas solo se tocan a través del pedido."""
+    """Aggregate root: lines are only changed through the order."""
 
     def __init__(self, customer: str) -> None:
         self.id: UUID = uuid4()
@@ -58,10 +58,10 @@ class Order:
 
     def add_line(self, line: OrderLine) -> None:
         if self._confirmed:
-            raise DomainError("Un pedido confirmado no se puede modificar")
+            raise DomainError("A confirmed order cannot be modified")
         self._lines.append(line)
 
     def confirm(self) -> None:
         if not self._lines:
-            raise DomainError("No se puede confirmar un pedido vacío")
+            raise DomainError("An empty order cannot be confirmed")
         self._confirmed = True
