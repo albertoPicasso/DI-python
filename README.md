@@ -54,6 +54,7 @@ Hay dos pasos:
 | `For(Repository).implemented_by(SqlRepository)` | al pedir `Repository` se construye `SqlRepository` |
 | `.singleton()` | una sola instancia por contenedor (**por defecto**) |
 | `.transient()` | una instancia nueva cada vez |
+| `.scoped()` | una instancia por scope |
 
 El servicio puede ser una clase normal, un `ABC` o un `Protocol`.
 
@@ -68,7 +69,7 @@ Por orden de prioridad:
 3. Si no, y es `X | None` u `Optional[X]`, recibe `None`.
 4. Si no, se lanza `ResolutionError`.
 
-Los parámetros `*args` y `**kwargs` se ignoran. Las anotaciones escritas como texto (`"Repository"`) se convierten en la clase real.
+En `Annotated[X, ...]` se resuelve `X`. Los parámetros `*args` y `**kwargs` se ignoran. Las anotaciones escritas como texto (`"Repository"`) se convierten en la clase real.
 
 ### Ciclos de vida
 
@@ -79,6 +80,25 @@ container.resolve(Service) is container.resolve(Service)  # True si es singleton
 Un singleton conserva las dependencias que recibió al crearse, aunque estén registradas como transient.
 
 La creación de singletons está protegida con un candado (`RLock`), así que se crean una sola vez aunque varios hilos los pidan a la vez.
+
+### Scopes
+
+Un scope es una unidad de trabajo, como una petición web: lo registrado como `.scoped()` se crea una vez dentro de él.
+
+```python
+container.register(For(DbSession).scoped())
+
+with container.scope() as scope:
+    service = scope.resolve(PlaceOrder)
+```
+
+Un scoped solo se puede resolver desde un scope, y un singleton no puede depender de él, ni siquiera a través de un transient.
+
+### Cierre de recursos
+
+Al salir del scope se llama a `close()`, en orden inverso al de creación, en todo lo que creó y lo tenga. Cualquier método llamado `close` se considera de limpieza y se invoca sin argumentos. `container.close()` (o `with Container() as container`) hace lo mismo con los singletons.
+
+Un transient resuelto directamente desde el contenedor no se guarda: cerrarlo es cosa de quien lo pide. El contenedor no hace `commit` ni `rollback`, y no admite `async def close()`.
 
 ### Errores
 
@@ -105,8 +125,7 @@ Solo en el punto de entrada, sobre la raíz del grafo (una `App`, o el controlle
 - De un `Protocol` solo se comprueban los métodos: ni los atributos ni los tipos.
 - En los genéricos no se comprueba el argumento de tipo (`Repository[int]`).
 - No hay registro por convención: cada servicio se registra a mano.
-- No hay ciclo de vida *scoped* (por petición).
-- No libera recursos: no llama a `close` ni a nada parecido.
+- No admite `async`: ni fábricas ni cierre asíncronos.
 
 ## Ejemplos
 
@@ -139,6 +158,8 @@ El dominio no depende de las otras capas ni del contenedor. Para cambiar una imp
 di/
 ├── container.py      registro y resolución
 ├── registration.py   For y Lifestyle
+├── scope.py          Scope
+├── lifetime.py       instancias guardadas y cierre
 ├── checks.py         comprobación de implementaciones
 └── errors.py         RegistrationError y ResolutionError
 ```

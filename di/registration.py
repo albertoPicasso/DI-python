@@ -5,6 +5,7 @@ from typing import Self
 class Lifestyle(Enum):
     SINGLETON = auto()
     TRANSIENT = auto()
+    SCOPED = auto()
 
 
 class For[T]:
@@ -25,4 +26,8 @@ class For[T]:
 
     def transient(self) -> Self:
         self.lifestyle = Lifestyle.TRANSIENT
+        return self
+
+    def scoped(self) -> Self:
+        self.lifestyle = Lifestyle.SCOPED
         return self

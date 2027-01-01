@@ -85,7 +85,7 @@ def _same_async(actual: Any, expected: Any) -> bool:
     plain = functions[1] if first else functions[0]
     returned = _signature(plain).return_annotation
     if isinstance(returned, str):
-        return returned.startswith(("Awaitable", "Coroutine"))
+        return returned.split("[")[0].split(".")[-1] in ("Awaitable", "Coroutine")
     return (get_origin(returned) or returned) in (Awaitable, Coroutine)
 
 
