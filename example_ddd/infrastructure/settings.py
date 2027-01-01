@@ -5,3 +5,4 @@ from dataclasses import dataclass
 class Settings:
     database_url: str
     email_sender: str
+    mail_url: str = ""

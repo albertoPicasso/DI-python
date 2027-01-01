@@ -61,11 +61,6 @@ class Broken:
         raise RuntimeError("boom")
 
 
-class AsyncClose:
-    async def close(self) -> None:
-        pass
-
-
 class ScopeTest(unittest.TestCase):
     def setUp(self) -> None:
         closed.clear()
@@ -188,15 +183,15 @@ class CloseErrorTest(unittest.TestCase):
     def test_a_failing_close_does_not_stop_the_others(self) -> None:
         closed.clear()
         container = Container()
-        container.register(For(Temp), For(Broken), For(AsyncClose))
-        for service in (Temp, Broken, AsyncClose):
+        container.register(For(Temp), For(Broken))
+        for service in (Temp, Broken):
             container.resolve(service)
 
         with self.assertRaises(ExceptionGroup) as context:
             container.close()
 
         self.assertEqual(
-            [type(error) for error in context.exception.exceptions], [TypeError, RuntimeError]
+            [type(error) for error in context.exception.exceptions], [RuntimeError]
         )
         self.assertEqual(closed, ["Temp"])
 

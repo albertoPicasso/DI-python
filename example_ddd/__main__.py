@@ -1,4 +1,7 @@
+import asyncio
+
 from .application.notifier import Notifier
+from .async_demo import show_async
 from .composition import configure
 from .lifestyles import show_captive_dependency, show_lifestyles
 from .override_demo import show_override
@@ -31,6 +34,9 @@ def main() -> None:
 
         print("\nTesting with override")
         show_override(container)
+
+        print("\nAn async resource shared by two tasks")
+        asyncio.run(show_async())
 
         print("\nWhich instances are shared?")
         show_lifestyles(container)

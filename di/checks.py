@@ -32,8 +32,6 @@ def check_registration(registration: For[Any]) -> None:
     if (factory := registration.factory) is not None:
         if not callable(factory):
             raise RegistrationError(f"{label}: the factory is not callable")
-        if _is_async_callable(factory):
-            raise RegistrationError(f"{label}: async factories are not supported")
     else:
         check_implementation(service, implementation)
     if registration.arguments:
@@ -46,7 +44,7 @@ def unwrap_partial(target: Any) -> Any:
     return target
 
 
-def _is_async_callable(target: Any) -> bool:
+def is_async_callable(target: Any) -> bool:
     target = unwrap_partial(target)
     if inspect.iscoroutinefunction(target):
         return True
