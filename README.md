@@ -4,6 +4,8 @@ Contenedor de inyección de dependencias para Python, al estilo de Castle Windso
 
 Requiere **Python 3.12 o superior**.
 
+Documentación técnica completa, en [español](docs/es/guia.md) y en [inglés](docs/en/guide.md): [índice](docs/README.md).
+
 ## Uso rápido
 
 ```python
