@@ -207,7 +207,7 @@ Al salir del scope se llama a `close()`, en orden inverso al de creación, en to
 
 Una instancia registrada con `.instance(...)` es del contenedor: se cierra aunque nunca se haya resuelto. Usa `.externally_owned()` si la cierras tú o la compartes con otro contenedor, y también en una fábrica que devuelva un objeto ajeno.
 
-Un transient resuelto directamente desde el contenedor no se guarda: cerrarlo es cosa de quien lo pide. El contenedor no hace `commit` ni `rollback`, y no admite `async def close()`.
+Un transient resuelto directamente desde el contenedor no se guarda: cerrarlo es cosa de quien lo pide. El contenedor no hace `commit` ni `rollback`, y no admite cierre asíncrono: un objeto con `async def close()`, o que solo tenga `aclose()`, hace que el cierre lance un error.
 
 Si un `close()` falla, los demás se ejecutan igual y al final se lanza un `ExceptionGroup`. Después de cerrar, `resolve` lanza `ResolutionError`.
 

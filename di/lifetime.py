@@ -25,14 +25,15 @@ class Lifetime:
         return id(instance) in self._closeables
 
     def track(self, instance: Any) -> None:
-        if not callable(getattr(instance, "close", None)):
+        # aclose() cannot be called from here, but it is tracked so that closing reports it.
+        if not any(callable(getattr(instance, name, None)) for name in ("close", "aclose")):
             return
         with self.lock:
             if not self.closed:
                 self._closeables[id(instance)] = instance
                 return
         # Closed while the instance was being built: nobody else will close it.
-        instance.close()
+        _close(instance)
         self.ensure_open()
 
     def close(self) -> None:
@@ -45,10 +46,15 @@ class Lifetime:
         # Reverse creation order: dependents close before their dependencies.
         for instance in reversed(closeables):
             try:
-                if inspect.iscoroutinefunction(instance.close):
-                    raise TypeError(f"async close() is not supported: {type(instance).__name__}")
-                instance.close()
+                _close(instance)
             except Exception as error:
                 errors.append(error)
         if errors:
             raise ExceptionGroup(f"Errors while closing the {self.name}", errors)
+
+
+def _close(instance: Any) -> None:
+    close = getattr(instance, "close", None)
+    if not callable(close) or inspect.iscoroutinefunction(close):
+        raise TypeError(f"Async closing is not supported: {type(instance).__name__}")
+    close()
