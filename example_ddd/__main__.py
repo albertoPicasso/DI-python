@@ -1,4 +1,7 @@
+import asyncio
+
 from .application.notifier import Notifier
+from .async_demo import show_async
 from .composition import configure
 from .lifestyles import show_captive_dependency, show_lifestyles
 from .override_demo import show_override
@@ -22,6 +25,11 @@ def main() -> None:
                 "Ana", [("Keyboard", 1, "45.90"), ("Mouse", 2, "19.50")]
             )
 
+        print("\nEach order picks its payment method")
+        for payment in ("paypal", "bizum", "cash"):
+            with container.scope() as request:
+                request.resolve(OrderController).create("Ana", [("Cable", 1, "9.90")], payment)
+
         print("\nRequest 3: empty order")
         with container.scope() as request:
             request.resolve(OrderController).create("Ana", [])
@@ -31,6 +39,9 @@ def main() -> None:
 
         print("\nTesting with override")
         show_override(container)
+
+        print("\nAn async resource shared by two tasks")
+        asyncio.run(show_async())
 
         print("\nWhich instances are shared?")
         show_lifestyles(container)

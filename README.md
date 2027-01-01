@@ -128,6 +128,31 @@ print(len(container.resolve(App).notifiers))      # 2
 - Los parámetros de una fábrica se resuelven como los de un constructor, y su resultado se comprueba al crearlo.
 - Con varios registros de un servicio, **gana el primero**. Los demás se piden por nombre o con un parámetro `list[Servicio]`. Repetir un nombre es un error.
 
+### Registrar un paquete entero
+
+```python
+from di import Classes, Container
+
+container = Container()
+container.register(Classes.from_package("shop.payments").based_on(PaymentMethod))
+```
+
+Registra todas las clases concretas de `shop.payments`, subpaquetes incluidos, que **heredan** de `PaymentMethod`. Así, añadir una implementación es solo crear su archivo. Quien las necesite pide `list[PaymentMethod]` y elige:
+
+```python
+class Checkout:
+    def __init__(self, methods: list[PaymentMethod]) -> None:
+        self._methods = methods
+
+    def pay(self, kind: str) -> None:
+        next(m for m in self._methods if m.handles(kind)).pay()
+```
+
+- Cumplir un `Protocol` solo por la forma no basta: hay que heredar de él.
+- `.transient()` y `.scoped()` se aplican a todas. Para cambiar solo una, regístrala además con `For`.
+- El orden es por nombre de módulo y, dentro de él, por definición.
+- Escanear importa los módulos del paquete, una sola vez, al registrar.
+
 ### Override para tests
 
 ```python
@@ -147,7 +172,7 @@ Por orden de prioridad:
 4. Si no, y es `X | None` u `Optional[X]`, recibe `None`.
 5. Si no, se lanza `ResolutionError`.
 
-En `Annotated[X, ...]` se resuelve `X`. Los parámetros `*args` y `**kwargs` se ignoran. Las anotaciones escritas como texto (`"Repository"`) se convierten en la clase real.
+En `Annotated[X, ...]` se resuelve `X`. Los parámetros `*args` y `**kwargs` se ignoran, salvo los valores de `depends_on`, que sí llegan a `**kwargs`. Las anotaciones escritas como texto (`"Repository"`) se convierten en la clase real.
 
 ### Ciclos de vida
 
@@ -207,9 +232,57 @@ Al salir del scope se llama a `close()`, en orden inverso al de creación, en to
 
 Una instancia registrada con `.instance(...)` es del contenedor: se cierra aunque nunca se haya resuelto. Usa `.externally_owned()` si la cierras tú o la compartes con otro contenedor, y también en una fábrica que devuelva un objeto ajeno.
 
-Un transient resuelto directamente desde el contenedor no se guarda: cerrarlo es cosa de quien lo pide. El contenedor no hace `commit` ni `rollback`, y no admite cierre asíncrono: un objeto con `async def close()`, o que solo tenga `aclose()`, hace que el cierre lance un error.
+Un transient resuelto directamente desde el contenedor no se guarda: cerrarlo es cosa de quien lo pide. El contenedor no hace `commit` ni `rollback`.
 
 Si un `close()` falla, los demás se ejecutan igual y al final se lanza un `ExceptionGroup`. Después de cerrar, `resolve` lanza `ResolutionError`.
+
+### Async
+
+Las fábricas pueden ser `async def`. Las clases no cambian: un `__init__` no puede ser asíncrono.
+
+```python
+import asyncio
+
+from di import Container, For
+
+
+class Pool:
+    async def close(self) -> None:
+        print("pool cerrado")
+
+
+class Repo:
+    def __init__(self, pool: Pool) -> None:
+        self.pool = pool
+
+
+async def create_pool() -> Pool:
+    return Pool()
+
+
+async def main() -> None:
+    container = Container()
+    container.register(
+        For(Pool).using_factory(create_pool),
+        For(Repo).transient(),
+    )
+    async with container:
+        async with container.scope() as scope:
+            await scope.resolve_async(Repo)
+    # al salir: pool cerrado
+
+
+asyncio.run(main())
+```
+
+- Si algo de la cadena tiene una fábrica `async`, hay que usar `resolve_async`. `resolve` da error aunque el objeto ya esté creado, para no depender del orden de las llamadas.
+- Solo cuenta como asíncrona una fábrica `async def`, también dentro de un `partial` o como `__call__`.
+- Varias tareas que piden a la vez el mismo singleton o scoped reciben el mismo objeto.
+- Las dependencias se crean una detrás de otra.
+- `await container.aclose()`, `async with` y `await scope.aclose()` esperan a `aclose()` o `async def close()`, y llaman a `close()` en lo demás.
+- `close()` con algún recurso asíncrono pendiente lanza `TypeError` sin cerrar nada.
+- Un contenedor con fábricas asíncronas se usa desde un solo *event loop*.
+- Con recursos asíncronos, usa `async with container.override(...)`.
 
 ### Errores
 
@@ -218,6 +291,9 @@ Si un `close()` falla, los demás se ejecutan igual y al final se lanza un `Exce
 - no es una clase que se pueda instanciar
 - con un `ABC` o una clase, no hereda de él o le faltan métodos abstractos
 - con un `Protocol`, le falta un método, no acepta las mismas llamadas o no coincide en `async`
+- se mezclan `implemented_by`, `using_factory` e `instance`, o una instancia no es singleton
+- `depends_on` nombra un parámetro que no existe
+- se repite un nombre para el mismo servicio
 
 `ResolutionError` indica por qué no se puede construir algo, con la cadena de dependencias:
 
@@ -226,6 +302,8 @@ Si un `close()` falla, los demás se ejecutan igual y al final se lanza un `Exce
 - una anotación nombra un tipo que no existe
 - no se puede inspeccionar el constructor (`For(dict)`)
 - un scoped se pide sin scope, o un singleton depende de él
+- una fábrica devuelve algo que no cumple el servicio
+- `resolve` se usa con algo que necesita `await`
 - hay una dependencia circular (`A → B → A`)
 
 `container.validate()` revisa todos los registros sin crear ningún objeto. Conviene llamarlo al arrancar.
@@ -238,10 +316,9 @@ Solo en el punto de entrada, sobre la raíz del grafo (el objeto principal de la
 
 - De un `Protocol` solo se comprueban los métodos: ni los atributos ni los tipos.
 - En los genéricos no se comprueba el argumento de tipo (`Repository[int]`).
-- No hay registro por convención: cada servicio se registra a mano.
+- El registro por paquete es la única convención; lo demás se registra a mano.
 - Un parámetro no puede pedir una implementación por su nombre; solo `resolve` o `list[X]`.
 - Una clase no puede envolver a otra del mismo servicio (decorador): se detecta como ciclo.
-- No admite `async`: ni fábricas ni cierre asíncronos.
 
 ## Ejemplos
 
@@ -259,12 +336,13 @@ presentation ──► application ──► domain ◄── infrastructure
 
 | Carpeta o archivo | Contenido |
 |---|---|
-| `domain/` | entidades, value objects, reglas y repositorios abstractos |
+| `domain/` | entidades, value objects, reglas, repositorios y `PaymentMethod` |
 | `application/` | casos de uso y puertos (`Notifier`, `UnitOfWork`) |
 | `infrastructure/` | configuración, base de datos y sesión en memoria, repositorios, log y avisos |
 | `presentation/` | controllers, la raíz del grafo en cada petición |
 | `composition.py` | registro en el contenedor |
 | `override_demo.py` | sustituye los avisos con `override`, como haría un test |
+| `async_demo.py` | fábrica `async` y recurso compartido por dos tareas |
 | `lifestyles.py` | muestra qué instancias se comparten y un registro erróneo |
 | `__main__.py` | arranque: `validate()` y un scope por petición |
 
@@ -279,6 +357,7 @@ presentation ──► application ──► domain ◄── infrastructure
 | Instancia | `Settings`, y `sys.stdout` con `.externally_owned()` |
 | Fábrica | `open_database` crea la `Database` a partir de `Settings` |
 | Valor fijo | el remitente de `EmailNotifier`, con `depends_on` |
+| Registro por paquete | los métodos de pago de `infrastructure/payments`; cada uno dice cuál atiende |
 | Varias implementaciones | `PlaceOrder` recibe `list[Notifier]`; el de correo se pide también como `"email"` |
 | `override` | `RecordingNotifier` guarda los avisos en vez de enviarlos |
 
@@ -291,8 +370,9 @@ di/
 ├── container.py      registro y resolución
 ├── registration.py   For y Lifestyle
 ├── scope.py          Scope
-├── lifetime.py       instancias guardadas y cierre
+├── lifetime.py       instancias guardadas y cierre, síncrono y asíncrono
 ├── checks.py         comprobación de implementaciones
+├── scanning.py       Classes: registro por paquete
 └── errors.py         RegistrationError y ResolutionError
 ```
 

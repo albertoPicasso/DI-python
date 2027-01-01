@@ -73,8 +73,6 @@ def create_wrong(config: Config) -> object:
     return Email()
 
 
-async def create_async() -> SqlRepo: ...
-
 
 class ProviderTestCase(unittest.TestCase):
     def setUp(self) -> None:
@@ -112,7 +110,6 @@ class FactoryTest(ProviderTestCase):
 
     def test_rejects_invalid_factories(self) -> None:
         cases = [
-            (For(Repo).using_factory(create_async), "async factories"),
             (For(Repo).using_factory(5), "not callable"),
             (For(Repo).using_factory(create_repo).implemented_by(SqlRepo), "only one of"),
         ]

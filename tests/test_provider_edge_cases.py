@@ -103,11 +103,14 @@ class ScopeAcrossOverrideTest(EdgeCaseTestCase):
 
 
 class FactoryEdgeCaseTest(EdgeCaseTestCase):
-    def test_async_factories_in_disguise_are_rejected(self) -> None:
+    def test_async_factories_in_disguise_need_await(self) -> None:
         for factory in (AsyncCallable(), partial(create_async), partial(AsyncCallable())):
             with self.subTest(factory):
-                with self.assertRaisesRegex(RegistrationError, "async factories"):
-                    self.container.register(For(Other).using_factory(factory))
+                container = Container()
+                container.register(For(Other).using_factory(factory))
+
+                with self.assertRaisesRegex(ResolutionError, "needs await, use resolve_async"):
+                    container.resolve(Other)
 
     def test_a_class_with_an_async_call_is_not_an_async_factory(self) -> None:
         self.container.register(For(BuildsWithAsyncCall).using_factory(BuildsWithAsyncCall))

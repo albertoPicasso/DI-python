@@ -26,12 +26,12 @@ class AsyncCloseTest(unittest.TestCase):
                 container = Container()
                 container.register(getattr(For(OnlyAclose), lifestyle)())
                 owner = container.scope() if lifestyle == "scoped" else container
-                owner.resolve(OnlyAclose)
+                instance = owner.resolve(OnlyAclose)
 
-                with self.assertRaises(ExceptionGroup) as context:
+                with self.assertRaisesRegex(TypeError, r"OnlyAclose\), use aclose\(\)"):
                     owner.close()
 
-                self.assertRegex(str(context.exception.exceptions[0]), "not supported: OnlyAclose")
+                self.assertIs(owner.resolve(OnlyAclose), instance)
 
     def test_close_is_still_used_when_there_is_also_aclose(self) -> None:
         container = Container()
@@ -59,7 +59,7 @@ class AsyncCloseTest(unittest.TestCase):
         container.register(For(Late).transient())
         scope = container.scope()
 
-        with self.assertRaisesRegex(TypeError, "not supported: Late"):
+        with self.assertRaisesRegex(TypeError, "without await: Late"):
             scope.resolve(Late)
 
 
