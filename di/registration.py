@@ -1,5 +1,6 @@
+from collections.abc import Callable
 from enum import Enum, auto
-from typing import Self
+from typing import Any, Self
 
 
 class Lifestyle(Enum):
@@ -9,15 +10,43 @@ class Lifestyle(Enum):
 
 
 class For[T]:
-    """A service registration. Without `implemented_by`, it implements itself."""
+    """A service registration. Without a source, the service implements itself."""
 
     def __init__(self, service: type[T]) -> None:
         self.service = service
         self.implementation: type[T] = service
+        self.factory: Callable[..., T] | None = None
+        self.provided: T | None = None
+        self.has_instance = False
+        self.arguments: dict[str, Any] = {}
+        self.name: str | None = None
+        self.owned = True
         self.lifestyle = Lifestyle.SINGLETON
 
     def implemented_by(self, implementation: type[T]) -> Self:
         self.implementation = implementation
+        return self
+
+    def using_factory(self, factory: Callable[..., T]) -> Self:
+        self.factory = factory
+        return self
+
+    def instance(self, instance: T) -> Self:
+        self.provided = instance
+        self.has_instance = True
+        return self
+
+    def depends_on(self, **arguments: Any) -> Self:
+        self.arguments = {**self.arguments, **arguments}
+        return self
+
+    def named(self, name: str) -> Self:
+        self.name = name
+        return self
+
+    def externally_owned(self) -> Self:
+        """The container will not close what this registration provides."""
+        self.owned = False
         return self
 
     def singleton(self) -> Self:

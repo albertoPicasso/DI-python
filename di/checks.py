@@ -1,9 +1,83 @@
 import inspect
 import sys
 from collections.abc import Awaitable, Coroutine
+from functools import partial
 from typing import Any, get_origin
 
 from .errors import RegistrationError
+from .registration import For, Lifestyle
+
+
+def check_registration(registration: For[Any]) -> None:
+    service, implementation = registration.service, registration.implementation
+    sources = [
+        implementation is not service,
+        registration.factory is not None,
+        registration.has_instance,
+    ]
+    label = getattr(service, "__name__", str(service))
+    if sum(sources) > 1:
+        raise RegistrationError(
+            f"{label}: use only one of implemented_by, using_factory or instance"
+        )
+
+    if registration.has_instance:
+        if registration.lifestyle is not Lifestyle.SINGLETON:
+            raise RegistrationError(f"{label}: an instance can only be a singleton")
+        if registration.arguments:
+            raise RegistrationError(f"{label}: an instance takes no arguments")
+        check_instance(service, registration.provided)
+        return
+
+    if (factory := registration.factory) is not None:
+        if not callable(factory):
+            raise RegistrationError(f"{label}: the factory is not callable")
+        if _is_async_callable(factory):
+            raise RegistrationError(f"{label}: async factories are not supported")
+    else:
+        check_implementation(service, implementation)
+    if registration.arguments:
+        _check_arguments(registration.factory or implementation, registration.arguments)
+
+
+def unwrap_partial(target: Any) -> Any:
+    while isinstance(target, partial):
+        target = target.func
+    return target
+
+
+def _is_async_callable(target: Any) -> bool:
+    target = unwrap_partial(target)
+    if inspect.iscoroutinefunction(target):
+        return True
+    # Calling a class builds it, so only the __call__ of other objects matters.
+    return not inspect.isclass(target) and inspect.iscoroutinefunction(type(target).__call__)
+
+
+def check_instance(service: type, instance: Any) -> None:
+    contract = get_origin(service) or service
+    if _is_protocol(contract):
+        _check_protocol(contract, type(instance), instance)
+    elif not isinstance(instance, contract):
+        raise RegistrationError(f"{type(instance).__name__} is not a {contract.__name__}")
+
+
+def _check_arguments(target: Any, arguments: dict[str, Any]) -> None:
+    unwrapped = unwrap_partial(target)
+    name = getattr(unwrapped, "__name__", str(unwrapped))
+    try:
+        parameters = inspect.signature(target, **_signature_options()).parameters
+    except (ValueError, TypeError) as error:
+        raise RegistrationError(f"Cannot inspect the constructor of {name}: {error}") from error
+    if any(parameter.kind is parameter.VAR_KEYWORD for parameter in parameters.values()):
+        return
+    accepted = {
+        parameter.name
+        for parameter in parameters.values()
+        if parameter.kind not in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)
+    }
+    if unknown := sorted(set(arguments) - accepted):
+        raise RegistrationError(f"{name} has no parameter {', '.join(map(repr, unknown))}")
 
 
 def check_implementation(service: type, implementation: type) -> None:
@@ -32,13 +106,18 @@ def _is_protocol(cls: type) -> bool:
 
 
 # Only methods are checked: data attributes may not exist until __init__ runs.
-def _check_protocol(protocol: type, implementation: type) -> None:
+def _check_protocol(protocol: type, implementation: type, instance: Any = None) -> None:
     prefix = f"{implementation.__name__} does not implement {protocol.__name__}"
     for name in sorted(protocol.__protocol_attrs__):
         expected = _lookup(protocol, name)
         if not _is_method(expected):
             continue
         actual = _lookup(implementation, name)
+        # Mocks and similar objects provide methods that their class does not declare.
+        if actual is None and instance is not None:
+            actual = getattr(instance, name, None)
+            if callable(actual):
+                continue
         if actual is None:
             raise RegistrationError(f"{prefix}: missing '{name}'")
         if not (_is_method(actual) or callable(actual)):
@@ -61,16 +140,19 @@ def _is_method(value: Any) -> bool:
     return inspect.isfunction(value) or isinstance(value, (staticmethod, classmethod))
 
 
-def _signature(method: Any) -> inspect.Signature:
+def _signature_options() -> dict[str, Any]:
     options: dict[str, Any] = {}
     if sys.version_info >= (3, 14):
         from annotationlib import Format
 
         # Annotations are not needed and may name types that only exist when type checking.
         options["annotation_format"] = Format.FORWARDREF
+    return options
 
+
+def _signature(method: Any) -> inspect.Signature:
     function = getattr(method, "__func__", method)
-    signature = inspect.signature(function, **options)
+    signature = inspect.signature(function, **_signature_options())
     if isinstance(method, staticmethod):
         return signature
     return signature.replace(parameters=list(signature.parameters.values())[1:])

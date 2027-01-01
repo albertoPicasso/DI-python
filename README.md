@@ -55,6 +55,11 @@ Hay dos pasos:
 | `.singleton()` | una sola instancia por contenedor (**por defecto**) |
 | `.transient()` | una instancia nueva cada vez |
 | `.scoped()` | una instancia por scope |
+| `.using_factory(crear)` | el objeto lo construye una función |
+| `.instance(objeto)` | se devuelve un objeto ya creado |
+| `.depends_on(url="...")` | valores fijos para parámetros |
+| `.named("sms")` | nombre para pedir esta implementación |
+| `.externally_owned()` | el contenedor no la cierra |
 
 El servicio puede ser una clase normal, un `ABC` o un `Protocol`, también genérico (`Repository[int]`). Con un `Protocol` la implementación no necesita heredar de él:
 
@@ -78,16 +83,69 @@ container.register(For(Notifier).implemented_by(ConsoleNotifier))
 container.resolve(Notifier).notify("hola")  # hola
 ```
 
-Si un servicio se registra dos veces, **gana el primer registro** y el segundo se ignora sin error.
+### Fábricas, instancias y varias implementaciones
+
+```python
+from di import Container, For
+
+
+class Config:
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+
+class Notifier:
+    def __init__(self, sender: str) -> None:
+        self.sender = sender
+
+
+class Sms(Notifier):
+    pass
+
+
+class App:
+    def __init__(self, notifiers: list[Notifier]) -> None:
+        self.notifiers = notifiers
+
+
+def create_notifier(config: Config) -> Notifier:
+    return Notifier(config.url)
+
+
+container = Container()
+container.register(
+    For(Config).instance(Config("smtp://local")),
+    For(Notifier).using_factory(create_notifier),
+    For(Notifier).implemented_by(Sms).named("sms").depends_on(sender="+34"),
+    For(App),
+)
+
+print(container.resolve(Notifier).sender)         # smtp://local
+print(container.resolve(Notifier, "sms").sender)  # +34
+print(len(container.resolve(App).notifiers))      # 2
+```
+
+- Los parámetros de una fábrica se resuelven como los de un constructor, y su resultado se comprueba al crearlo.
+- Con varios registros de un servicio, **gana el primero**. Los demás se piden por nombre o con un parámetro `list[Servicio]`. Repetir un nombre es un error.
+
+### Override para tests
+
+```python
+with container.override(For(Repository).implemented_by(FakeRepository)):
+    service = container.resolve(Service)  # usa el falso
+```
+
+Sin nombre sustituye todos los registros del servicio; con `.named(...)`, solo ese. Dentro del bloque los singletons se crean de nuevo y se cierran al salir, así ninguno se queda con la dependencia sustituida. No se puede usar desde varios hilos a la vez, y cada scope solo sirve en el mismo bloque en que se abrió. Tampoco se puede cerrar el contenedor dentro.
 
 ### Qué recibe cada parámetro
 
 Por orden de prioridad:
 
-1. Si el tipo está registrado, se resuelve.
-2. Si no, y el parámetro tiene valor por defecto, se usa ese valor.
-3. Si no, y es `X | None` u `Optional[X]`, recibe `None`.
-4. Si no, se lanza `ResolutionError`.
+1. Si tiene un valor fijado con `depends_on`, lo recibe.
+2. Si el tipo está registrado, se resuelve; si es `list[X]` y `X` lo está, recibe todas sus implementaciones.
+3. Si no, y el parámetro tiene valor por defecto, se usa ese valor.
+4. Si no, y es `X | None` u `Optional[X]`, recibe `None`.
+5. Si no, se lanza `ResolutionError`.
 
 En `Annotated[X, ...]` se resuelve `X`. Los parámetros `*args` y `**kwargs` se ignoran. Las anotaciones escritas como texto (`"Repository"`) se convierten en la clase real.
 
@@ -147,6 +205,8 @@ Un scoped solo se puede resolver desde un scope, y un singleton no puede depende
 
 Al salir del scope se llama a `close()`, en orden inverso al de creación, en todo lo que creó y lo tenga. Cualquier método llamado `close` se considera de limpieza y se invoca sin argumentos. `container.close()` (o `with Container() as container`) hace lo mismo con los singletons.
 
+Una instancia registrada con `.instance(...)` es del contenedor: se cierra aunque nunca se haya resuelto. Usa `.externally_owned()` si la cierras tú o la compartes con otro contenedor, y también en una fábrica que devuelva un objeto ajeno.
+
 Un transient resuelto directamente desde el contenedor no se guarda: cerrarlo es cosa de quien lo pide. El contenedor no hace `commit` ni `rollback`, y no admite `async def close()`.
 
 Si un `close()` falla, los demás se ejecutan igual y al final se lanza un `ExceptionGroup`. Después de cerrar, `resolve` lanza `ResolutionError`.
@@ -179,8 +239,9 @@ Solo en el punto de entrada, sobre la raíz del grafo (el objeto principal de la
 - De un `Protocol` solo se comprueban los métodos: ni los atributos ni los tipos.
 - En los genéricos no se comprueba el argumento de tipo (`Repository[int]`).
 - No hay registro por convención: cada servicio se registra a mano.
-- No hay fábricas, instancias ya creadas, valores fijos para parámetros, `override` ni `list[X]`.
-- No admite cierre asíncrono.
+- Un parámetro no puede pedir una implementación por su nombre; solo `resolve` o `list[X]`.
+- Una clase no puede envolver a otra del mismo servicio (decorador): se detecta como ciclo.
+- No admite `async`: ni fábricas ni cierre asíncronos.
 
 ## Ejemplos
 
@@ -200,17 +261,26 @@ presentation ──► application ──► domain ◄── infrastructure
 |---|---|
 | `domain/` | entidades, value objects, reglas y repositorios abstractos |
 | `application/` | casos de uso y puertos (`Notifier`, `UnitOfWork`) |
-| `infrastructure/` | base de datos y sesión en memoria, repositorios, log y avisos |
+| `infrastructure/` | configuración, base de datos y sesión en memoria, repositorios, log y avisos |
 | `presentation/` | controllers, la raíz del grafo en cada petición |
 | `composition.py` | registro en el contenedor |
+| `override_demo.py` | sustituye los avisos con `override`, como haría un test |
 | `lifestyles.py` | muestra qué instancias se comparten y un registro erróneo |
 | `__main__.py` | arranque: `validate()` y un scope por petición |
 
 | Ciclo | En el ejemplo | Por qué |
 |---|---|---|
-| Singleton | `Database`, `ConsoleNotifier` | los datos viven más que cualquier petición |
+| Singleton | `Database`, los avisos, `Settings` | los datos viven más que cualquier petición |
 | Scoped | `Session`, `UnitOfWork`, repositorios | una transacción por petición |
 | Transient | `ConsoleLog`, casos de uso, controllers | sin estado que compartir |
+
+| Función | En el ejemplo |
+|---|---|
+| Instancia | `Settings`, y `sys.stdout` con `.externally_owned()` |
+| Fábrica | `open_database` crea la `Database` a partir de `Settings` |
+| Valor fijo | el remitente de `EmailNotifier`, con `depends_on` |
+| Varias implementaciones | `PlaceOrder` recibe `list[Notifier]`; el de correo se pide también como `"email"` |
+| `override` | `RecordingNotifier` guarda los avisos en vez de enviarlos |
 
 El dominio no depende de las otras capas ni del contenedor. Para cambiar una implementación, por ejemplo guardar en una base de datos, se escribe la clase nueva y se cambia su línea en `composition.py`.
 
