@@ -167,12 +167,44 @@ Sin nombre sustituye todos los registros del servicio; con `.named(...)`, solo e
 Por orden de prioridad:
 
 1. Si tiene un valor fijado con `depends_on`, lo recibe.
-2. Si el tipo está registrado, se resuelve; si es `list[X]` y `X` lo está, recibe todas sus implementaciones.
+2. Si el tipo está registrado, se resuelve; si es `list[X]` y `X` lo está, recibe todas sus implementaciones; si es `Callable[[], X]` y `X` lo está, recibe una función que lo resuelve.
 3. Si no, y el parámetro tiene valor por defecto, se usa ese valor.
 4. Si no, y es `X | None` u `Optional[X]`, recibe `None`.
 5. Si no, se lanza `ResolutionError`.
 
 En `Annotated[X, ...]` se resuelve `X`. Los parámetros `*args` y `**kwargs` se ignoran, salvo los valores de `depends_on`, que sí llegan a `**kwargs`. Las anotaciones escritas como texto (`"Repository"`) se convierten en la clase real.
+
+### Crear una dependencia al usarla
+
+Si un constructor pide `Callable[[], X]`, recibe una función en lugar del objeto, y `X` no se crea hasta que se llama.
+
+```python
+from collections.abc import Callable
+
+class Gateway:
+    def charge(self, total: int) -> None:
+        print(f"charged {total}")
+
+class Checkout:
+    def __init__(self, gateway: Callable[[], Gateway]) -> None:
+        self.gateway = gateway
+
+    def pay(self, total: int) -> None:
+        if total > 0:
+            self.gateway().charge(total)  # Gateway is created here
+
+container = Container()
+container.register(For(Gateway), For(Checkout))
+container.resolve(Checkout).pay(10)
+```
+
+- Cada llamada es como un `resolve`: un singleton o un scoped devuelven el mismo objeto, y un transient uno nuevo.
+- La función resuelve en el mismo scope donde se creó quien la recibe. Con ese scope cerrado, falla.
+- Un singleton tampoco puede quedarse con algo `scoped` a través de una función.
+- `validate()` comprueba también lo que crea la función, y los ciclos siguen siendo un error.
+- No sirve para nada que necesite `await`.
+
+La clase no importa nada del inyector. Esto retrasa la creación del objeto, no la importación de su módulo.
 
 ### Ciclos de vida
 
