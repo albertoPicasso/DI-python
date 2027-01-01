@@ -8,6 +8,7 @@ from .checks import check_instance, check_registration, is_async_callable, unwra
 from .errors import RegistrationError, ResolutionError
 from .lifetime import Lifetime
 from .registration import For, Lifestyle
+from .scanning import Classes
 from .scope import Scope
 
 type _Chain = tuple[For[Any], ...]
@@ -31,11 +32,11 @@ class Container:
         self._overridden: list[tuple[dict, Lifetime, dict]] = []
         self._loop: asyncio.AbstractEventLoop | None = None
 
-    def register(self, *registrations: For[Any]) -> None:
+    def register(self, *registrations: For[Any] | Classes) -> None:
         self._root.ensure_open()
         if self._overridden:
             raise RegistrationError("Cannot register while an override is active")
-        added = self._prepare(registrations)
+        added = self._prepare(registrations, self._registrations)
 
         updated = {service: list(found) for service, found in self._registrations.items()}
         for registration in added:
@@ -50,7 +51,7 @@ class Container:
         self._analysis = {}
         self._own_instances(added)
 
-    def override(self, *registrations: For[Any]) -> "_Override":
+    def override(self, *registrations: For[Any] | Classes) -> "_Override":
         """Replace registrations inside a `with` or `async with` block. Meant for tests.
 
         Without a name, every registration of the service is replaced; with a name, only that one.
@@ -61,7 +62,7 @@ class Container:
 
     def _start_override(self, registrations: tuple[For[Any], ...]) -> None:
         self._root.ensure_open()
-        replacements = self._prepare(registrations)
+        replacements = self._prepare(registrations, {})
         updated = dict(self._registrations)
         for service in dict.fromkeys(r.service for r in replacements):
             if service not in updated:
@@ -152,9 +153,27 @@ class Container:
         if errors:
             raise ResolutionError("Invalid container:\n\n" + "\n\n".join(errors))
 
-    def _prepare(self, registrations: tuple[For[Any], ...]) -> list[For[Any]]:
-        # Copies, so that changing a For afterwards cannot skip the checks.
-        copies = [copy(registration) for registration in registrations]
+    def _prepare(
+        self,
+        registrations: tuple[For[Any] | Classes, ...],
+        existing: dict[type, list[For[Any]]],
+    ) -> list[For[Any]]:
+        # A scan does not add again what is already registered for the service.
+        taken = {
+            (r.service, r.implementation)
+            for found in (*existing.values(), [r for r in registrations if isinstance(r, For)])
+            for r in found
+        }
+        copies: list[For[Any]] = []
+        for registration in registrations:
+            if isinstance(registration, For):
+                # Copies, so that changing a For afterwards cannot skip the checks.
+                copies.append(copy(registration))
+                continue
+            for scanned in registration.registrations():
+                if (key := (scanned.service, scanned.implementation)) not in taken:
+                    taken.add(key)
+                    copies.append(scanned)
         for registration in copies:
             check_registration(registration)
         return copies

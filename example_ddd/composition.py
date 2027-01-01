@@ -3,7 +3,7 @@
 import sys
 from io import TextIOBase
 
-from di import Container, For
+from di import Classes, Container, For
 
 from .application.notifier import Notifier
 from .application.place_order import PlaceOrder
@@ -11,6 +11,7 @@ from .application.register_customer import RegisterCustomer
 from .application.unit_of_work import UnitOfWork
 from .domain.customer_repository import CustomerRepository
 from .domain.order_repository import OrderRepository
+from .domain.payment_method import PaymentMethod
 from .infrastructure.console_log import ConsoleLog
 from .infrastructure.console_notifier import ConsoleNotifier
 from .infrastructure.database import Database, open_database
@@ -32,6 +33,8 @@ def configure() -> Container:
         # Existing objects. stdout is not ours, so the container must not close it.
         For(Settings).instance(settings),
         For(TextIOBase).instance(sys.stdout).externally_owned(),
+        # Every PaymentMethod in the package: adding one is adding a file.
+        Classes.from_package(f"{__package__}.infrastructure.payments").based_on(PaymentMethod),
         # Singleton: one for the whole application. The factory reads the settings.
         For(Database).using_factory(open_database),
         # The first Notifier is the default; list[Notifier] receives both.

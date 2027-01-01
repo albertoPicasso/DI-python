@@ -128,6 +128,31 @@ print(len(container.resolve(App).notifiers))      # 2
 - Los parámetros de una fábrica se resuelven como los de un constructor, y su resultado se comprueba al crearlo.
 - Con varios registros de un servicio, **gana el primero**. Los demás se piden por nombre o con un parámetro `list[Servicio]`. Repetir un nombre es un error.
 
+### Registrar un paquete entero
+
+```python
+from di import Classes, Container
+
+container = Container()
+container.register(Classes.from_package("shop.payments").based_on(PaymentMethod))
+```
+
+Registra todas las clases concretas de `shop.payments`, subpaquetes incluidos, que **heredan** de `PaymentMethod`. Así, añadir una implementación es solo crear su archivo. Quien las necesite pide `list[PaymentMethod]` y elige:
+
+```python
+class Checkout:
+    def __init__(self, methods: list[PaymentMethod]) -> None:
+        self._methods = methods
+
+    def pay(self, kind: str) -> None:
+        next(m for m in self._methods if m.handles(kind)).pay()
+```
+
+- Cumplir un `Protocol` solo por la forma no basta: hay que heredar de él.
+- `.transient()` y `.scoped()` se aplican a todas. Para cambiar solo una, regístrala además con `For`.
+- El orden es por nombre de módulo y, dentro de él, por definición.
+- Escanear importa los módulos del paquete, una sola vez, al registrar.
+
 ### Override para tests
 
 ```python
@@ -291,7 +316,7 @@ Solo en el punto de entrada, sobre la raíz del grafo (el objeto principal de la
 
 - De un `Protocol` solo se comprueban los métodos: ni los atributos ni los tipos.
 - En los genéricos no se comprueba el argumento de tipo (`Repository[int]`).
-- No hay registro por convención: cada servicio se registra a mano.
+- El registro por paquete es la única convención; lo demás se registra a mano.
 - Un parámetro no puede pedir una implementación por su nombre; solo `resolve` o `list[X]`.
 - Una clase no puede envolver a otra del mismo servicio (decorador): se detecta como ciclo.
 
@@ -311,7 +336,7 @@ presentation ──► application ──► domain ◄── infrastructure
 
 | Carpeta o archivo | Contenido |
 |---|---|
-| `domain/` | entidades, value objects, reglas y repositorios abstractos |
+| `domain/` | entidades, value objects, reglas, repositorios y `PaymentMethod` |
 | `application/` | casos de uso y puertos (`Notifier`, `UnitOfWork`) |
 | `infrastructure/` | configuración, base de datos y sesión en memoria, repositorios, log y avisos |
 | `presentation/` | controllers, la raíz del grafo en cada petición |
@@ -332,6 +357,7 @@ presentation ──► application ──► domain ◄── infrastructure
 | Instancia | `Settings`, y `sys.stdout` con `.externally_owned()` |
 | Fábrica | `open_database` crea la `Database` a partir de `Settings` |
 | Valor fijo | el remitente de `EmailNotifier`, con `depends_on` |
+| Registro por paquete | los métodos de pago de `infrastructure/payments`; cada uno dice cuál atiende |
 | Varias implementaciones | `PlaceOrder` recibe `list[Notifier]`; el de correo se pide también como `"email"` |
 | `override` | `RecordingNotifier` guarda los avisos en vez de enviarlos |
 
@@ -346,6 +372,7 @@ di/
 ├── scope.py          Scope
 ├── lifetime.py       instancias guardadas y cierre, síncrono y asíncrono
 ├── checks.py         comprobación de implementaciones
+├── scanning.py       Classes: registro por paquete
 └── errors.py         RegistrationError y ResolutionError
 ```
 

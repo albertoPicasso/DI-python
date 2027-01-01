@@ -25,6 +25,11 @@ def main() -> None:
                 "Ana", [("Keyboard", 1, "45.90"), ("Mouse", 2, "19.50")]
             )
 
+        print("\nEach order picks its payment method")
+        for payment in ("paypal", "bizum", "cash"):
+            with container.scope() as request:
+                request.resolve(OrderController).create("Ana", [("Cable", 1, "9.90")], payment)
+
         print("\nRequest 3: empty order")
         with container.scope() as request:
             request.resolve(OrderController).create("Ana", [])
