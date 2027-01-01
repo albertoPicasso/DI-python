@@ -264,7 +264,9 @@ Un scoped solo se puede resolver desde un scope, y un singleton no puede depende
 
 Al salir del scope se llama a `close()`, en orden inverso al de creación, en todo lo que creó y lo tenga. Cualquier método llamado `close` se considera de limpieza y se invoca sin argumentos. `container.close()` (o `with Container() as container`) hace lo mismo con los singletons.
 
-Una instancia registrada con `.instance(...)` es del contenedor: se cierra aunque nunca se haya resuelto. Usa `.externally_owned()` si la cierras tú o la compartes con otro contenedor, y también en una fábrica que devuelva un objeto ajeno.
+Una instancia registrada con `.instance(...)` es del contenedor: se cierra aunque nunca se haya resuelto. Usa `.externally_owned()` si la cierras tú o la compartes con otro contenedor.
+
+Si la construcción de un objeto falla, lo que se había creado para él se cierra en el momento. Por eso **una fábrica que devuelva un objeto ajeno** (un cliente o un pool compartido) **debe registrarse con `.externally_owned()`**: sin ello, un fallo puede cerrarlo para todos. [Detalle y ejemplo](docs/es/guia.md#fábricas-que-devuelven-algo-que-no-es-suyo).
 
 Un transient resuelto directamente desde el contenedor no se guarda: cerrarlo es cosa de quien lo pide. El contenedor no hace `commit` ni `rollback`.
 

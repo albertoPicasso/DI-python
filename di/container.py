@@ -7,12 +7,15 @@ from typing import Annotated, Any, NamedTuple, Self, Union, get_args, get_origin
 
 from .checks import check_instance, check_registration, is_async_callable, unwrap_partial
 from .errors import RegistrationError, ResolutionError
-from .lifetime import Lifetime
+from .lifetime import Lifetime, Pending
 from .registration import For, Lifestyle
 from .scanning import Classes
 from .scope import Scope
 
 type _Chain = tuple[For[Any], ...]
+# Who closes what is being created: a lifetime, or a build that may still fail.
+type _Owner = Lifetime | Pending | None
+_MISSING = object()
 
 
 class _Argument(NamedTuple):
@@ -30,8 +33,10 @@ class Container:
         self._root = Lifetime("container")
         # Whether building each registration needs await. Filled once its graph is known to be sound.
         self._analysis: dict[For[Any], bool] = {}
+        # What each constructor receives: reading signatures is too slow to repeat.
+        self._plans: dict[For[Any], list[_Argument]] = {}
         # What each active override has set aside.
-        self._overridden: list[tuple[dict, Lifetime, dict]] = []
+        self._overridden: list[tuple[dict, Lifetime, dict, dict]] = []
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def register(self, *registrations: For[Any] | Classes) -> None:
@@ -50,7 +55,7 @@ class Container:
                 )
             found.append(registration)
         self._registrations = updated
-        self._analysis = {}
+        self._analysis, self._plans = {}, {}
         self._own_instances(added)
 
     def override(self, *registrations: For[Any] | Classes) -> "_Override":
@@ -77,8 +82,9 @@ class Container:
                 found = [names.pop(r.name, r) for r in updated[service]]
                 updated[service] = found + list(names.values())
 
-        self._overridden.append((self._registrations, self._root, self._analysis))
-        self._registrations, self._root, self._analysis = updated, Lifetime("container"), {}
+        self._overridden.append((self._registrations, self._root, self._analysis, self._plans))
+        self._registrations, self._root = updated, Lifetime("container")
+        self._analysis, self._plans = {}, {}
         try:
             self._own_instances(replacements)
         except BaseException:
@@ -87,7 +93,7 @@ class Container:
 
     def _end_override(self) -> Lifetime:
         temporary = self._root
-        self._registrations, self._root, self._analysis = self._overridden.pop()
+        self._registrations, self._root, self._analysis, self._plans = self._overridden.pop()
         return temporary
 
     def resolve[T](self, service: type[T], name: str | None = None) -> T:
@@ -194,17 +200,17 @@ class Container:
             if registration.has_instance and registration.owned:
                 self._track(self._root, registration.provided)
 
-    def _track(self, lifetime: Lifetime, instance: Any) -> None:
+    def _track(self, lifetime: Lifetime | Pending, instance: Any) -> None:
         # A factory may hand out an object that something longer-lived already owns.
         if not self._owned_elsewhere(lifetime, instance):
             lifetime.track(instance)
 
-    async def _track_async(self, lifetime: Lifetime, instance: Any) -> None:
+    async def _track_async(self, lifetime: Lifetime | Pending, instance: Any) -> None:
         if not self._owned_elsewhere(lifetime, instance):
             await lifetime.track_async(instance)
 
-    def _owned_elsewhere(self, lifetime: Lifetime, instance: Any) -> bool:
-        roots = (*(root for _, root, _ in self._overridden), self._root)
+    def _owned_elsewhere(self, lifetime: Lifetime | Pending, instance: Any) -> bool:
+        roots = (*(root for _, root, _, _ in self._overridden), self._root)
         return any(root is not lifetime and root.owns(instance) for root in roots)
 
     def _resolve_in(self, service: type, name: str | None, scope: Lifetime | None) -> Any:
@@ -274,7 +280,7 @@ class Container:
         registration: For[Any],
         chain: _Chain,
         scope: Lifetime | None,
-        owner: Lifetime | None,
+        owner: _Owner,
     ) -> Any:
         if registration in chain:
             raise self._cycle_error(registration, chain)
@@ -282,11 +288,17 @@ class Container:
             return registration.provided
 
         if registration.lifestyle is Lifestyle.TRANSIENT:
+            if owner is not None:
+                return self._build_transient(registration, chain, scope, owner)
+            pending = Pending()
+            try:
+                instance = self._build_transient(registration, chain, scope, pending)
+            except BaseException as error:
+                pending.discard(error, self._borrowed(scope), scope)
+                raise
             # Resolved straight from the container there is no owner: the caller closes it.
-            owner = owner or scope
-            instance = self._build(registration, chain, scope, owner)
-            if owner is not None and registration.owned:
-                self._track(owner, instance)
+            if scope is not None:
+                scope.adopt(pending)
             return instance
 
         if registration.lifestyle is Lifestyle.SINGLETON:
@@ -304,15 +316,41 @@ class Container:
         chain: _Chain,
         scope: Lifetime | None,
     ) -> Any:
+        # Without the lock: a slow singleton must not delay the ones already built.
+        if (built := lifetime.instances.get(registration, _MISSING)) is not _MISSING:
+            return built
         with lifetime.lock:
             # close() may have run while this thread was waiting for the lock.
             lifetime.ensure_open()
             if registration not in lifetime.instances:
-                instance = self._build(registration, chain, scope, lifetime)
-                lifetime.instances[registration] = instance
+                pending = Pending()
+                try:
+                    instance = self._build(registration, chain, scope, pending)
+                except BaseException as error:
+                    pending.discard(error, self._borrowed(scope), lifetime)
+                    raise
                 if registration.owned:
-                    self._track(lifetime, instance)
+                    self._track(pending, instance)
+                lifetime.adopt(pending)
+                # Published last: readers do not take the lock.
+                lifetime.instances[registration] = instance
             return lifetime.instances[registration]
+
+    def _build_transient(
+        self,
+        registration: For[Any],
+        chain: _Chain,
+        scope: Lifetime | None,
+        owner: Lifetime | Pending,
+    ) -> Any:
+        instance = self._build(registration, chain, scope, owner)
+        if registration.owned:
+            self._track(owner, instance)
+        return instance
+
+    def _borrowed(self, scope: Lifetime | None) -> tuple[Lifetime, ...]:
+        roots = (*(root for _, root, _, _ in self._overridden), self._root)
+        return roots if scope is None else (*roots, scope)
 
     # Same rules as _resolve. Whatever does not need await goes through it, with its thread lock.
     async def _resolve_async(
@@ -320,16 +358,22 @@ class Container:
         registration: For[Any],
         chain: _Chain,
         scope: Lifetime | None,
-        owner: Lifetime | None,
+        owner: _Owner,
     ) -> Any:
         if not self._needs_await(registration):
             return self._resolve(registration, chain, scope, owner)
 
         if registration.lifestyle is Lifestyle.TRANSIENT:
-            owner = owner or scope
-            instance = await self._build_async(registration, chain, scope, owner)
-            if owner is not None and registration.owned:
-                await self._track_async(owner, instance)
+            if owner is not None:
+                return await self._build_transient_async(registration, chain, scope, owner)
+            pending = Pending()
+            try:
+                instance = await self._build_transient_async(registration, chain, scope, pending)
+            except BaseException as error:
+                await pending.discard_async(error, self._borrowed(scope))
+                raise
+            if scope is not None:
+                await scope.adopt_async(pending)
             return instance
 
         if registration.lifestyle is Lifestyle.SINGLETON:
@@ -346,23 +390,43 @@ class Container:
         chain: _Chain,
         scope: Lifetime | None,
     ) -> Any:
+        if (built := lifetime.instances.get(registration, _MISSING)) is not _MISSING:
+            return built
         # If the task building it is cancelled, the next one to get the lock builds it.
         async with lifetime.async_lock(registration):
             lifetime.ensure_open()
             if registration not in lifetime.instances:
-                instance = await self._build_async(registration, chain, scope, lifetime)
+                pending = Pending()
+                try:
+                    instance = await self._build_async(registration, chain, scope, pending)
+                except BaseException as error:
+                    await pending.discard_async(error, self._borrowed(scope))
+                    raise
                 if registration.owned:
-                    await self._track_async(lifetime, instance)
+                    await self._track_async(pending, instance)
+                await lifetime.adopt_async(pending)
                 lifetime.ensure_open()
                 lifetime.instances[registration] = instance
             return lifetime.instances[registration]
+
+    async def _build_transient_async(
+        self,
+        registration: For[Any],
+        chain: _Chain,
+        scope: Lifetime | None,
+        owner: Lifetime | Pending,
+    ) -> Any:
+        instance = await self._build_async(registration, chain, scope, owner)
+        if registration.owned:
+            await self._track_async(owner, instance)
+        return instance
 
     def _build(
         self,
         registration: For[Any],
         chain: _Chain,
         scope: Lifetime | None,
-        owner: Lifetime | None,
+        owner: _Owner,
     ) -> Any:
         path = (*chain, registration)
         arguments = self._arguments(registration, chain)
@@ -381,7 +445,7 @@ class Container:
         registration: For[Any],
         chain: _Chain,
         scope: Lifetime | None,
-        owner: Lifetime | None,
+        owner: _Owner,
     ) -> Any:
         path = (*chain, registration)
         arguments = self._arguments(registration, chain)
@@ -458,6 +522,10 @@ class Container:
     def _arguments(self, registration: For[Any], chain: _Chain) -> list[_Argument]:
         if registration.has_instance:
             return []
+        # Taken once: a register() running meanwhile replaces the whole cache.
+        plans = self._plans
+        if (plan := plans.get(registration)) is not None:
+            return plan
         target = registration.factory or registration.implementation
         path = (*chain, registration)
         try:
@@ -472,11 +540,12 @@ class Container:
                 f"  {self._path(path)}"
             ) from error
 
-        return [
+        plan = plans[registration] = [
             self._argument(parameter, path)
             for parameter in signature.parameters.values()
             if parameter.kind not in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)
         ]
+        return plan
 
     def _argument(self, parameter: inspect.Parameter, path: _Chain) -> _Argument:
         registration = path[-1]

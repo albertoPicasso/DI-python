@@ -334,7 +334,61 @@ container.close()
 print("stdout is still open")
 ```
 
+Si la construcción de un objeto **falla**, lo que se había creado para él se cierra en el momento, así que reintentar no acumula conexiones. Los singletons y scoped se conservan, porque otros pueden usarlos. Las fábricas que entregan objetos ajenos necesitan [una precaución](#fábricas-que-devuelven-algo-que-no-es-suyo). La excepción: algo que solo se cierra con `await`, creado por un `resolve` síncrono, espera hasta `aclose()`.
+
 El contenedor y el scope son gestores de contexto. Si un `close()` falla, los demás se ejecutan igual y al final se lanza un `ExceptionGroup`. El contenedor no hace `commit` ni `rollback`.
+
+### Fábricas que devuelven algo que no es suyo
+
+> **Regla:** si una fábrica devuelve un objeto que otro creó y va a cerrar, regístrala con `.externally_owned()`.
+
+El contenedor da por hecho que lo que devuelve una fábrica es nuevo y que le toca cerrarlo. Con una fábrica `transient` que entregue un objeto compartido, un fallo al construir quien lo pedía **cierra el objeto compartido en el momento**, y deja de funcionar para todos los demás.
+
+```python
+class Client:
+    def close(self) -> None:
+        print("shared client closed")
+
+
+shared = Client()  # created and closed by someone else
+
+
+def borrow() -> Client:
+    return shared
+
+
+class Broken:
+    def __init__(self) -> None:
+        raise OSError("service down")
+
+
+class Job:
+    def __init__(self, client: Client, broken: Broken) -> None:
+        pass
+
+
+container = Container()
+container.register(
+    For(Client).using_factory(borrow).transient().externally_owned(),
+    For(Broken),
+    For(Job),
+)
+try:
+    container.resolve(Job)
+except OSError as error:
+    print(error)  # service down, and the shared client is still open
+```
+
+Sin `.externally_owned()`, el mismo código imprime `shared client closed` antes que `service down`.
+
+| Lo que devuelve la fábrica | ¿Necesita `.externally_owned()`? |
+|---|---|
+| Un objeto nuevo | No. El contenedor debe cerrarlo |
+| Un objeto de módulo o de terceros (un cliente compartido, un pool) | **Sí** |
+| Un singleton de este contenedor, o un scoped del scope actual | No. El contenedor sabe que es prestado |
+| Un objeto de otro contenedor | **Sí** |
+
+Vale igual para las fábricas `async`. A una fábrica `singleton` o `scoped` no le afecta un fallo posterior, pero sí cierra lo que devolvió cuando se cierra el contenedor o el scope, así que la regla también se aplica.
 
 ## Async
 
