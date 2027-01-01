@@ -1,5 +1,7 @@
+from .application.notifier import Notifier
 from .composition import configure
 from .lifestyles import show_captive_dependency, show_lifestyles
+from .override_demo import show_override
 from .presentation.customer_controller import CustomerController
 from .presentation.order_controller import OrderController
 
@@ -23,6 +25,12 @@ def main() -> None:
         print("\nRequest 3: empty order")
         with container.scope() as request:
             request.resolve(OrderController).create("Ana", [])
+
+        print("\nOne implementation by name")
+        container.resolve(Notifier, "email").notify("Ana", "Your order is on its way")
+
+        print("\nTesting with override")
+        show_override(container)
 
         print("\nWhich instances are shared?")
         show_lifestyles(container)

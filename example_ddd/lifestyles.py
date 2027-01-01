@@ -23,7 +23,7 @@ def show_lifestyles(container: Container) -> None:
 def show_captive_dependency() -> None:
     container = Container()
     container.register(
-        For(Database),
+        For(Database).depends_on(url="memory://demo"),
         For(Session).scoped(),
         For(ConsoleLog).transient(),
         # Wrong on purpose: a singleton would keep the first session forever.

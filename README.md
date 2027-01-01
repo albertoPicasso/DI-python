@@ -261,17 +261,26 @@ presentation ──► application ──► domain ◄── infrastructure
 |---|---|
 | `domain/` | entidades, value objects, reglas y repositorios abstractos |
 | `application/` | casos de uso y puertos (`Notifier`, `UnitOfWork`) |
-| `infrastructure/` | base de datos y sesión en memoria, repositorios, log y avisos |
+| `infrastructure/` | configuración, base de datos y sesión en memoria, repositorios, log y avisos |
 | `presentation/` | controllers, la raíz del grafo en cada petición |
 | `composition.py` | registro en el contenedor |
+| `override_demo.py` | sustituye los avisos con `override`, como haría un test |
 | `lifestyles.py` | muestra qué instancias se comparten y un registro erróneo |
 | `__main__.py` | arranque: `validate()` y un scope por petición |
 
 | Ciclo | En el ejemplo | Por qué |
 |---|---|---|
-| Singleton | `Database`, `ConsoleNotifier` | los datos viven más que cualquier petición |
+| Singleton | `Database`, los avisos, `Settings` | los datos viven más que cualquier petición |
 | Scoped | `Session`, `UnitOfWork`, repositorios | una transacción por petición |
 | Transient | `ConsoleLog`, casos de uso, controllers | sin estado que compartir |
+
+| Función | En el ejemplo |
+|---|---|
+| Instancia | `Settings`, y `sys.stdout` con `.externally_owned()` |
+| Fábrica | `open_database` crea la `Database` a partir de `Settings` |
+| Valor fijo | el remitente de `EmailNotifier`, con `depends_on` |
+| Varias implementaciones | `PlaceOrder` recibe `list[Notifier]`; el de correo se pide también como `"email"` |
+| `override` | `RecordingNotifier` guarda los avisos en vez de enviarlos |
 
 El dominio no depende de las otras capas ni del contenedor. Para cambiar una implementación, por ejemplo guardar en una base de datos, se escribe la clase nueva y se cambia su línea en `composition.py`.
 

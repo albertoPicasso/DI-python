@@ -21,12 +21,12 @@ class PlaceOrder:
         customers: CustomerRepository,
         orders: OrderRepository,
         unit_of_work: UnitOfWork,
-        notifier: Notifier,
+        notifiers: list[Notifier],
     ) -> None:
         self._customers = customers
         self._orders = orders
         self._unit_of_work = unit_of_work
-        self._notifier = notifier
+        self._notifiers = notifiers
 
     def execute(self, command: PlaceOrderCommand) -> UUID:
         if self._customers.find(command.customer) is None:
@@ -39,5 +39,6 @@ class PlaceOrder:
 
         self._orders.save(order)
         self._unit_of_work.commit()
-        self._notifier.notify(order.customer, f"Order confirmed: {order.total.amount} EUR")
+        for notifier in self._notifiers:
+            notifier.notify(order.customer, f"Order confirmed: {order.total.amount} EUR")
         return order.id
