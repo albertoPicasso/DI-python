@@ -9,4 +9,4 @@ class Customer:
 
     def __post_init__(self) -> None:
         if not self.name.strip():
-            raise DomainError("El cliente necesita un nombre")
+            raise DomainError("A customer needs a name")

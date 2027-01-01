@@ -1,18 +1,35 @@
 from .composition import configure
-from .presentation.app import App
+from .lifestyles import show_captive_dependency, show_lifestyles
+from .presentation.customer_controller import CustomerController
+from .presentation.order_controller import OrderController
 
 
 def main() -> None:
-    app = configure().resolve(App)
+    # Leaving the block closes the singletons.
+    with configure() as container:
+        container.validate()
 
-    print("Alta de cliente")
-    app.customers.create("Ana")
+        # Each scope stands for a request; leaving it closes its session.
+        print("Request 1: register a customer")
+        with container.scope() as request:
+            request.resolve(CustomerController).create("Ana")
 
-    print("\nPedido válido")
-    app.orders.create("Ana", [("Teclado", 1, "45.90"), ("Ratón", 2, "19.50")])
+        print("\nRequest 2: place an order")
+        with container.scope() as request:
+            request.resolve(OrderController).create(
+                "Ana", [("Keyboard", 1, "45.90"), ("Mouse", 2, "19.50")]
+            )
 
-    print("\nPedido vacío")
-    app.orders.create("Ana", [])
+        print("\nRequest 3: empty order")
+        with container.scope() as request:
+            request.resolve(OrderController).create("Ana", [])
+
+        print("\nWhich instances are shared?")
+        show_lifestyles(container)
+
+        print("\nA singleton that depends on a scoped service")
+        show_captive_dependency()
+        print()
 
 
 if __name__ == "__main__":

@@ -10,6 +10,6 @@ class CustomerController:
         try:
             self._register_customer.execute(name)
         except DomainError as error:
-            print(f"  Rechazado: {error}")
+            print(f"  Rejected: {error}")
         else:
-            print(f"  Creado el cliente {name}")
+            print(f"  Created customer {name}")

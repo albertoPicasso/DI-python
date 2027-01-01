@@ -144,11 +144,18 @@ presentation ──► application ──► domain ◄── infrastructure
 | Carpeta o archivo | Contenido |
 |---|---|
 | `domain/` | entidades, value objects, reglas y repositorios abstractos |
-| `application/` | casos de uso y puertos (`Notifier`) |
-| `infrastructure/` | repositorios en memoria y avisos por consola |
-| `presentation/` | controllers y `App`, la raíz del grafo |
+| `application/` | casos de uso y puertos (`Notifier`, `UnitOfWork`) |
+| `infrastructure/` | base de datos y sesión en memoria, repositorios, log y avisos |
+| `presentation/` | controllers, la raíz del grafo en cada petición |
 | `composition.py` | registro en el contenedor |
-| `__main__.py` | arranque, con un solo `resolve` |
+| `lifestyles.py` | muestra qué instancias se comparten y un registro erróneo |
+| `__main__.py` | arranque: `validate()` y un scope por petición |
+
+| Ciclo | En el ejemplo | Por qué |
+|---|---|---|
+| Singleton | `Database`, `ConsoleNotifier` | los datos viven más que cualquier petición |
+| Scoped | `Session`, `UnitOfWork`, repositorios | una transacción por petición |
+| Transient | `ConsoleLog`, casos de uso, controllers | sin estado que compartir |
 
 El dominio no depende de las otras capas ni del contenedor. Para cambiar una implementación, por ejemplo guardar en una base de datos, se escribe la clase nueva y se cambia su línea en `composition.py`.
 
