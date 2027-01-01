@@ -82,12 +82,19 @@ La creación de singletons está protegida con un candado (`RLock`), así que se
 
 ### Errores
 
-`ResolutionError` indica qué falta:
+`register` lanza `RegistrationError` si la implementación no cumple el servicio:
 
-- el servicio pedido no está registrado
-- una dependencia no está registrada
+- con un `ABC` o una clase, no hereda de él o le faltan métodos abstractos
+- con un `Protocol`, le falta un método, no acepta las mismas llamadas o no coincide en `async`
+
+`ResolutionError` indica por qué no se puede construir algo, con la cadena de dependencias:
+
+- el servicio pedido o una dependencia no están registrados
 - un parámetro no tiene anotación de tipo
 - una anotación nombra un tipo que no existe
+- hay una dependencia circular (`A → B → A`)
+
+`container.validate()` revisa todos los registros sin crear ningún objeto. Conviene llamarlo al arrancar.
 
 ## Dónde llamar a `resolve`
 
@@ -95,7 +102,8 @@ Solo en el punto de entrada, sobre la raíz del grafo (una `App`, o el controlle
 
 ## Limitaciones
 
-- No detecta dependencias circulares: terminan en `RecursionError`.
+- De un `Protocol` solo se comprueban los métodos: ni los atributos ni los tipos.
+- En los genéricos no se comprueba el argumento de tipo (`Repository[int]`).
 - No hay registro por convención: cada servicio se registra a mano.
 - No hay ciclo de vida *scoped* (por petición).
 - No libera recursos: no llama a `close` ni a nada parecido.
@@ -131,7 +139,8 @@ El dominio no depende de las otras capas ni del contenedor. Para cambiar una imp
 di/
 ├── container.py      registro y resolución
 ├── registration.py   For y Lifestyle
-└── errors.py         ResolutionError
+├── checks.py         comprobación de implementaciones
+└── errors.py         RegistrationError y ResolutionError
 ```
 
 ```bash
